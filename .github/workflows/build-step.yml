@@ -1,0 +1,47 @@
+name: build-step
+on:
+  push:
+    paths:
+      - 'lean/PEqualNP/Outside/**.lean'
+      - '.github/workflows/build-step.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: install elan
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh -o /tmp/elan.sh
+          sh /tmp/elan.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: fetch mathlib cache
+        working-directory: lean
+        run: lake exe cache get
+      - name: build changed step files
+        working-directory: lean
+        run: |
+          set -euo pipefail
+          BEFORE="${{ github.event.before }}"
+          if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            RANGE="HEAD~1 HEAD"
+          else
+            RANGE="$BEFORE HEAD"
+          fi
+          FILES=$(git diff --name-only $RANGE -- 'lean/PEqualNP/Outside/*.lean' || true)
+          if [ -z "$FILES" ]; then
+            echo "no Outside step files changed in $RANGE"
+            exit 0
+          fi
+          for f in $FILES; do
+            m="${f#lean/}"
+            m="${m%.lean}"
+            m="${m//\//.}"
+            echo "::group::lake build $m"
+            lake build "$m"
+            echo "::endgroup::"
+          done
